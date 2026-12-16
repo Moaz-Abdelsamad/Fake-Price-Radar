@@ -1,8 +1,8 @@
+import os
+
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
-
-from db_connection import read_data
 
 try:
     from detector import analyze_price, _scored
@@ -106,66 +106,85 @@ st.markdown("""
 # ==========================================
 # 3. DATA FUNCTIONS
 # ==========================================
+# The app ships with its own data as a CSV next to this file, so it runs
+# anywhere (Streamlit Community Cloud included) without a SQL Server.
+
+DATA_FILE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "scored_prices.csv"
+)
+
+SNAPSHOT_COLUMNS = [
+    "Id",
+    "ASIN",
+    "Title",
+    "SnapshotDate",
+    "Price",
+    "OldPrice",
+    "DiscountPct",
+    "Currency",
+    "CollectedAt",
+    "SellerID",
+    "SellerNameObserved",
+]
+
+
+@st.cache_data(ttl=60)
+def load_snapshots():
+    """The scored file as one table: the CSV stand-in for dbo.PriceSnapshots."""
+
+    frame = pd.read_csv(DATA_FILE)
+
+    frame["SnapshotDate"] = pd.to_datetime(frame["SnapshotDate"], errors="coerce")
+    frame["CollectedAt"] = pd.to_datetime(frame["CollectedAt"], errors="coerce")
+
+    return frame
+
 
 @st.cache_data(ttl=60)
 def load_products():
+    """One row per ASIN: its latest snapshot, with how many snapshots it has."""
 
-    query = """
-        WITH LatestProducts AS
-        (
-            SELECT
-                ASIN,
-                Title,
-                Price,
-                Currency,
-                CollectedAt,
-                COUNT(*) OVER (PARTITION BY ASIN) AS HistoryLength,
-                ROW_NUMBER() OVER
-                (
-                    PARTITION BY ASIN
-                    ORDER BY CollectedAt DESC, Id DESC
-                ) AS RowNum
-            FROM dbo.PriceSnapshots
-            WHERE ASIN IS NOT NULL
+    snapshots = load_snapshots()
+    frame = snapshots[snapshots["ASIN"].notna()].copy()
+
+    if frame.empty:
+        return pd.DataFrame(
+            columns=["ASIN", "Title", "Price", "Currency", "CollectedAt",
+                     "HistoryLength"]
         )
 
-        SELECT
-            ASIN,
-            Title,
-            Price,
-            Currency,
-            CollectedAt,
-            HistoryLength
-        FROM LatestProducts
-        WHERE RowNum = 1
-        ORDER BY Title;
-    """
+    frame["HistoryLength"] = frame.groupby("ASIN")["ASIN"].transform("size")
 
-    return read_data(query)
+    # Latest row per ASIN: CollectedAt DESC, Id DESC. A missing CollectedAt
+    # ranks last, which is how SQL Server orders NULLs descending.
+    frame = frame.sort_values(
+        ["CollectedAt", "Id"], ascending=True, na_position="first"
+    )
+    latest = frame.groupby("ASIN").tail(1)
+
+    latest = latest.sort_values("Title", na_position="first")
+
+    return latest[
+        ["ASIN", "Title", "Price", "Currency", "CollectedAt", "HistoryLength"]
+    ].reset_index(drop=True)
 
 
 @st.cache_data(ttl=60)
 def load_product_history(asin):
+    """Every snapshot of one ASIN, oldest first."""
 
-    query = """
-        SELECT
-            Id,
-            ASIN,
-            Title,
-            SnapshotDate,
-            Price,
-            OldPrice,
-            DiscountPct,
-            Currency,
-            CollectedAt,
-            SellerID,
-            SellerNameObserved
-        FROM dbo.PriceSnapshots
-        WHERE ASIN = ?
-        ORDER BY CollectedAt ASC, Id ASC;
-    """
+    snapshots = load_snapshots()
 
-    return read_data(query, params=[asin])
+    wanted = str(asin).strip().upper()
+    mask = snapshots["ASIN"].astype(str).str.strip().str.upper() == wanted
+
+    history = snapshots[mask].copy()
+    history = history.sort_values(
+        ["CollectedAt", "Id"], ascending=True, na_position="first"
+    )
+
+    return history[SNAPSHOT_COLUMNS].reset_index(drop=True)
 
 
 def load_detector_labels(asin):
@@ -227,12 +246,12 @@ st.markdown('<div class="accent-bar"></div>', unsafe_allow_html=True)
 try:
     products = load_products()
 except Exception as error:
-    st.error("Unable to retrieve products from the database.")
+    st.error("Unable to load the product data.")
     st.exception(error)
     st.stop()
 
 if products.empty:
-    st.warning("No products were found in PriceSnapshots.")
+    st.warning("No products were found in the data file.")
     st.stop()
 
 products = products[products["Title"].notna()].reset_index(drop=True)
