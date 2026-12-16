@@ -2,6 +2,8 @@
 
 Detecting fake discounts on Amazon Egypt.
 
+**[Open the live dashboard](https://fake-price-radar.streamlit.app/)**. It runs in the browser, nothing to install.
+
 ![Fake Price Radar](assets/fake-price-radar-hero.gif)
 
 A shopper sees a product page at one moment. An inflated "old price" next to the current price makes a discount look real when the product was never sold at that old price. Fake Price Radar keeps the price history of each product and scores every snapshot against that history, so a discount can be checked instead of assumed.
@@ -22,6 +24,7 @@ A shopper sees a product page at one moment. An inflated "old price" next to the
 - [How to Run](#how-to-run)
 - [Documentation](#documentation)
 - [Team](#team)
+- [Acknowledgements](#acknowledgements)
 
 ## Problem
 
@@ -42,14 +45,14 @@ Every product is tracked over time. Each snapshot is scored against the product'
 
 The dashboard shows the verdict, a score from 0 to 100, the reasons behind the verdict, the price history chart with the flagged snapshots marked, and the list of flagged products.
 
-In the current dataset, 71 snapshots across 7 products were scored as suspicious.
+In the current dataset, 9,418 snapshots of 1,512 products were collected between 25 October and 24 November 2026. 71 snapshots were scored as suspicious and 498 as watch. At each product's latest snapshot, 7 products are still flagged suspicious and 54 are on watch, while 722 have too little history to judge.
 
 ## How It Works
 
 1. **Collect.** A price collector records the price, old price, discount, keyword, search position and seller of Amazon Egypt products, one snapshot per product per day.
 2. **Store.** The snapshots are appended to SQL Server, in `dbo.PriceSnapshots`, with seller details in `dbo.Sellers`.
 3. **Score.** A Jupyter notebook cleans the data, builds seven price-history features, scores every snapshot with an XGBoost classifier and an Isolation Forest, applies three detection rules, and writes `scored_prices.csv`.
-4. **Show.** The Streamlit dashboard reads the scored file and the database and presents one product at a time: verdict, score, reasons, chart and flagged products.
+4. **Show.** The Streamlit dashboard reads `scored_prices.csv` and presents one product at a time: verdict, score, reasons, chart and flagged products. It needs no database, so it runs anywhere.
 
 ## Architecture
 
@@ -65,11 +68,11 @@ flowchart TD
         E --> F["scored_prices.csv"]
     end
     F --> G["Dashboard, read-only<br/>detector.py analyze_price(asin)"]
-    G --> H["app.py<br/>Streamlit dashboard<br/>reads SQL Server and scored_prices.csv"]
+    G --> H["app.py<br/>Streamlit dashboard<br/>reads scored_prices.csv"]
     H --> I["Shopper"]
 ```
 
-The dashboard reads the snapshots from SQL Server and the scores from `scored_prices.csv`.
+The dashboard reads everything from `scored_prices.csv`, the snapshots and the scores alike. SQL Server sits on the collection side of the pipeline; the app does not touch it.
 
 ## Project at a Glance
 
@@ -96,30 +99,28 @@ The dashboard reads the snapshots from SQL Server and the scores from `scored_pr
 | Machine learning | scikit-learn, XGBoost | Isolation Forest; XGBoost classifier (`binary:logistic`) |
 | Model storage | joblib | Saves and loads the trained models |
 | Notebook | Jupyter Notebook | Runs cleaning, features and scoring |
-| Database access | pyodbc with ODBC Driver 17 | Connects Python to SQL Server |
+| Database access | pyodbc with ODBC Driver 18 | Reads and writes SQL Server from the collector and the scoring notebook; the dashboard does not connect to the database |
 | Dashboard | Streamlit | The web interface |
 | Charts | Plotly | The price history chart |
 
 ## Repository Layout
 
 ```
-NHA-5-017/
+Fake-Price-Radar/
 ├── Database/
 │   └── schema.sql
 ├── Documents/
-│   ├── Fake Price Radar5.pptx
+│   ├── Documentation.pdf
+│   ├── Fake Price Radar.pptx
 │   ├── Proposal.pdf
 │   ├── Literature-Review.pdf
 │   ├── Requirements_Gathering.pdf
-│   ├── Infographic.pdf
-│   └── Fake-Price-Radar-Documentation.pdf
+│   └── Infographic.pdf
 ├── dashboard-app/
 │   ├── app.py
-│   ├── db_connection.py
 │   ├── detector.py
 │   ├── requirements.txt
-│   ├── scored_prices.csv
-│   └── test_connection.py
+│   └── scored_prices.csv
 ├── scraper/
 │   └── amazon_daily_collector.ipynb
 ├── price-detection-model/
@@ -133,31 +134,35 @@ NHA-5-017/
 ├── assets/
 │   ├── fake-price-radar-hero.gif
 │   ├── dashboard.png
-│   └── infographic.png
+│   └── infographic22.png
 └── README.md
 ```
 
 `detector.py` and `scored_prices.csv` are kept in both folders with the same content: the model folder needs them to run its tests on their own, and the dashboard needs them at run time.
 
+The collector notebook creates its own log tables (`ApiRequestLog`, `ScrapeLog`, `SearchObservations`) on first run. `Database/schema.sql` holds only the two tables the project uses.
+
 ## How to Run
 
-The app runs on Windows, with Python, SQL Server and ODBC Driver 17.
+The dashboard needs Python and the packages in `requirements.txt`. It reads `scored_prices.csv` from its own folder, so no database is needed and it runs on Windows, macOS or Linux.
 
 ```bash
-git clone https://github.com/nhahub/NHA-5-017.git
-cd dashboard-app
+git clone https://github.com/Moaz-Abdelsamad/Fake-Price-Radar.git
+cd Fake-Price-Radar/dashboard-app
 pip install -r requirements.txt
-python test_connection.py
 streamlit run app.py
 ```
 
-Before the first run:
+Or skip all of it and open the [live dashboard](https://fake-price-radar.streamlit.app/).
 
-1. Create the database by running `Database/schema.sql` in SQL Server Management Studio. It creates `AmazonEgPrices`, the two tables and the indexes, without data.
-2. Set the SQL Server instance name in `dashboard-app/db_connection.py`. The connection uses Windows authentication.
-3. Keep `scored_prices.csv` in `dashboard-app/`, next to `detector.py`.
+To rebuild the data instead of just viewing it, you need SQL Server:
 
-The full procedure, including how to refresh the scores from the notebook and how to run the detector tests, is in Section 5.6 of the project documentation.
+1. Run `Database/schema.sql` in SQL Server Management Studio. It creates `AmazonEgPrices`, the two tables and the indexes, without data.
+2. Collect prices with `scraper/amazon_daily_collector.ipynb`. It needs a SerpApi key in the `SERPAPI_KEY` environment variable, and it creates its own log tables on first run.
+3. Score the snapshots with `price-detection-model/amazon.ipynb`. Set the server name in its first cell and run all cells; it writes a new `scored_prices.csv`, which you copy into `dashboard-app/`.
+4. Optional: run the detector's own tests with `python test_detector.py` from `price-detection-model/`.
+
+The full procedure is in Section 5.6 of the project documentation.
 
 ## Documentation
 
@@ -174,7 +179,6 @@ DEPI Round 5, Data Engineering track. Group ALX5_AIS5_G1.
 - [Eng. Moaz Abdelsamad Rezq Mohamed](https://www.linkedin.com/in/moaz-abdelsamad-758b01267), Team Leader
 - [Eng. Mohamed Zoher Mohamed Ibrahim](https://www.linkedin.com/in/mohamed-zoher-391712286)
 - [Eng. Abdelrahman Ali Mohamed Ali](https://www.linkedin.com/in/abdelrahman-ali-hmeda-54596420a)
-- [Eng. Amr Ibrahim Mohamed Ali Ahmed](https://www.linkedin.com/in/amr-ibrahim-3845b5347/)
 
 Instructor: [Eng. Mohammed Hamed](https://www.linkedin.com/in/mohammed-hamed-b81064195)
 
