@@ -1,34 +1,44 @@
 # Fake Price Detector
 
-## الملفات
-- detector.py : الدالة analyze_price(asin)
-- scored_prices.csv : الأسعار بعد التحليل (لازم تفضل جنب detector.py)
-- fake_price_model.joblib : الموديلات المدرّبة (للتحديث فقط)
+`analyze_price(asin)` returns the verdict, the score and the reasons for one product, read from `scored_prices.csv`.
 
-## الاستخدام
+## Files
+
+- `detector.py`: the `analyze_price(asin)` function.
+- `scored_prices.csv`: the prices after scoring. It has to stay next to `detector.py`.
+- `fake_price_model.joblib`: the trained models, needed only to refresh the scores.
+
+## Usage
+
+```python
 from detector import analyze_price
 r = analyze_price("B0HNH8LJ8J")
+```
 
-## شكل الرد
-- asin
-- label: normal / watch / suspicious / insufficient_history / not_found
-- fake_score: رقم من 0 لـ 1 (None لو not_found)
-- reasons: قائمة نصوص بالأسباب
-- price_stats: {min, max, last}
-- history: DataFrame فيه SnapshotDate, Price, OldPrice
-- note: تنبيه إن النتيجة احتمالية
+## What the result looks like
 
-## مثال Streamlit
+- `asin`
+- `label`: normal / watch / suspicious / insufficient_history / not_found
+- `fake_score`: a number from 0 to 1 (None when the label is not_found)
+- `reasons`: a list of text reasons (in Arabic)
+- `price_stats`: {min, max, last}
+- `history`: a DataFrame with SnapshotDate, Price, OldPrice
+- `note`: a note that the result is a probability
+
+## Streamlit example
+
+```python
 import streamlit as st
 from detector import analyze_price
 
-asin = st.text_input("ادخل ASIN")
+asin = st.text_input("Enter ASIN")
 if asin:
     r = analyze_price(asin)
     st.metric("Fake Price Score", r["fake_score"])
-    st.write("الحالة:", r["label"])
+    st.write("Verdict:", r["label"])
     for x in r["reasons"]:
         st.warning(x)
     if r["history"] is not None:
         st.line_chart(r["history"].set_index("SnapshotDate")["Price"])
     st.caption(r["note"])
+```
